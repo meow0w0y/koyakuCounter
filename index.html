@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>子役カウンター</title>
+<style>
+:root{--bg:#0f1115;--fg:#eef2ff;--muted:#9aa3b2;--card:#161922;--btn:#222738;--accent:#5b8cff;--danger:#ff5b6e;--ok:#4ad295}
+.light{--bg:#f6f7fb;--fg:#0b1020;--muted:#667085;--card:#fff;--btn:#edf0f6;--accent:#3a66ff;--danger:#e63b54;--ok:#10b981}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:sans-serif}
+.container{max-width:800px;margin:auto;padding:1em 1em 5em}
+header,footer{display:flex;justify-content:space-between;align-items:center;padding:.5em 0}
+.card{background:var(--card);padding:1em;border-radius:12px}
+.kpis{display:flex;gap:1em}
+.kpi{flex:1}
+.list{margin-top:1em;display:flex;flex-direction:column;gap:.5em}
+.item{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:.5em;background:var(--card);padding:.5em;border-radius:8px}
+.drag{cursor:grab;color:var(--muted);padding:0 .3em}
+.name input{width:100%;padding:.3em;background:var(--btn);color:var(--fg);border:none;border-radius:6px}
+.count{font-weight:bold;text-align:center}
+.rate{font-size:.8em;color:var(--muted);text-align:center}
+.btn{padding:.4em .6em;border:none;border-radius:6px;cursor:pointer}
+.btn-ok{background:var(--ok);color:#000}
+.btn-danger{background:var(--danger);color:#fff}
+.btn-ghost{background:var(--btn);color:var(--fg)}
+input[type=number]{width:100%;padding:.3em;background:var(--btn);color:var(--fg);border:none;border-radius:6px}
+
+/* ← これを追加：ボタン間隔だけ広げる（横幅はそのまま） */
+.item .actions{
+  display:flex;
+  gap:16px;     /* 好みで 12〜20px に調整OK */
+}
+
+/* ゲーム数入力を大きく */
+#spinsInput {
+  font-size: 22px;   /* もっと大きくしたいなら 24px, 28px と調整 */
+  font-weight: bold; /* 太字で視認性UP */
+  text-align: center; /* 中央寄せ */
+}
+
+/* 子役名入力を大きく */
+.item .name input {
+  font-size: 20px;   /* こちらも好みで 22px, 24px に */
+  font-weight: bold;
+}
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>子役カウンター</h1>
+    <button id="themeBtn" class="btn btn-ghost">🌙/☀️</button>
+  </header>
+
+  <div class="card">
+    <div class="kpis">
+      <div class="kpi">
+        <div>総ゲーム数</div>
+        <input id="spinsInput" type="number" min="0" step="1" placeholder="例:1200">
+      </div>
+      <div class="kpi">
+        <div>合計子役</div>
+        <div id="totalHits">0</div>
+      </div>
+    </div>
+    <div style="margin-top:1em;display:flex;gap:.5em;flex-wrap:wrap">
+      <button id="addRowBtn" class="btn btn-ok">＋子役を追加</button>
+      <button id="resetBtn" class="btn btn-ghost">全リセット</button>
+    </div>
+  </div>
+
+  <div id="list" class="list"></div>
+</div>
+<footer>
+  <button id="saveBtn" class="btn btn-ghost">保存</button>
+</footer>
+
+<script>
+(function(){
+  const STORAGE_KEY="koyaku_counter_fast_fixed";
+  const defaultRows=[
+    {id:uuid(),name:"ベル",count:0},
+    {id:uuid(),name:"弱チェリー",count:0},
+    {id:uuid(),name:"強チェリー",count:0},
+    {id:uuid(),name:"スイカ",count:0},
+    {id:uuid(),name:"チャンス目",count:0},
+    {id:uuid(),name:"強チャンス目",count:0},
+  ];
+  let state={spins:0,rows:load()||defaultRows};
+
+  const spinsInput=document.getElementById("spinsInput");
+  const totalHitsEl=document.getElementById("totalHits");
+  const listEl=document.getElementById("list");
+
+  // 初期描画
+  state.rows.forEach(r=>addRowEl(r));
+  updateTotals();
+
+  // 入力
+  spinsInput.addEventListener("input",()=>{
+    state.spins=+spinsInput.value||0;
+    updateAllRates();
+    save();
+  });
+
+  document.getElementById("addRowBtn").onclick=()=>{
+    const name=prompt("子役名?"); if(!name) return;
+    const row={id:uuid(),name,count:0};
+    state.rows.push(row);
+    addRowEl(row);
+    save();
+  };
+
+  document.getElementById("resetBtn").onclick=()=>{
+    if(!confirm("全部リセット?"))return;
+    state.spins=0;spinsInput.value="";
+    state.rows.forEach(r=>r.count=0);
+    document.querySelectorAll(".count").forEach(e=>e.textContent="0");
+    updateAllRates(); updateTotals(); save();
+  };
+
+  document.getElementById("saveBtn").onclick=()=>{save();alert("保存しました")};
+  document.getElementById("themeBtn").onclick=()=>{
+    document.body.classList.toggle("light");
+    save();
+  };
+
+  // --- 関数 ---
+  function addRowEl(row){
+    const item=document.createElement("div");
+    item.className="item";
+
+    const drag=document.createElement("div");
+    drag.className="drag"; drag.textContent="≡";
+
+    const nameDiv=document.createElement("div");
+    nameDiv.className="name";
+    const nameInput=document.createElement("input");
+    nameInput.value=row.name;
+    nameInput.onchange=()=>{row.name=nameInput.value;save()};
+    nameDiv.appendChild(nameInput);
+
+    const mid=document.createElement("div");
+    const count=document.createElement("div");
+    count.className="count"; count.textContent=row.count;
+    const rate=document.createElement("div");
+    rate.className="rate"; rate.textContent=fmtRate(row.count,state.spins);
+    mid.append(count,rate);
+
+    const actions=document.createElement("div");
+    actions.className="actions";   // ★ これを追加：CSSのgapが効くようになる
+    const minus=document.createElement("button");
+    minus.className="btn"; minus.textContent="-1";
+    minus.onclick=()=>{ if(row.count>0){row.count--;count.textContent=row.count;updateRate(rate,row);updateTotals();save()} };
+    const plus=document.createElement("button");
+    plus.className="btn btn-ok"; plus.textContent="+1";
+    plus.onclick=()=>{row.count++;count.textContent=row.count;updateRate(rate,row);updateTotals();save()};
+    const del=document.createElement("button");
+    del.className="btn btn-danger"; del.textContent="削除";
+    del.onclick=()=>{ if(confirm("削除?")){state.rows=state.rows.filter(x=>x.id!==row.id); item.remove();updateTotals();save()} };
+    actions.append(minus,plus,del);
+
+    item.append(drag,nameDiv,mid,actions);
+    listEl.appendChild(item);
+  }
+
+  function updateTotals(){
+    totalHitsEl.textContent=state.rows.reduce((a,b)=>a+b.count,0);
+  }
+  function updateRate(el,row){
+    el.textContent=fmtRate(row.count,state.spins);
+  }
+  function updateAllRates(){
+    const items=listEl.querySelectorAll(".item");
+    state.rows.forEach((r,i)=>{
+      const rate=items[i].querySelector(".rate");
+      updateRate(rate,r);
+    });
+  }
+
+  function fmtRate(c,s){if(!s||!c)return "—";return "1/"+(s/c).toFixed(1)}
+  function save(){localStorage.setItem(STORAGE_KEY,JSON.stringify(state))}
+  function load(){try{return JSON.parse(localStorage.getItem(STORAGE_KEY))?.rows}catch(e){return null}}
+  function uuid(){return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g,c=>{const r=Math.random()*16|0,v=c==='x'?r:(r&0x3|0x8);return v.toString(16)})}
+})();
+</script>
+</body>
+</html>
